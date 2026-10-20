@@ -53,7 +53,8 @@ run: ## Executa o Job (dados → treino → recomendações)
 
 db-destroy: ## Apaga do Databricks o Job, os notebooks, o schema (tabelas, Volume, modelo) e o experimento
 	@printf "Apagar o Job e TUDO em workspace.$(SCHEMA)? [s/N] " && read r && [ "$$r" = s ]
-	-databricks bundle destroy -t $(TARGET) --auto-approve
+# --force-lock: um deploy interrompido deixa o lock e travaria o destroy
+	-databricks bundle destroy -t $(TARGET) --auto-approve --force-lock
 	-databricks schemas delete workspace.$(SCHEMA) --force
 	-databricks workspace delete "/Users/$$(databricks current-user me | jq -r .userName)/$(SCHEMA)"
 	rm -rf .databricks/bundle/$(TARGET)
