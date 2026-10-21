@@ -5,7 +5,7 @@ name: ingest
 
 on:
   schedule:
-    - cron: "*/30 * * * *"   # a cada 30 min (o GitHub pode atrasar alguns minutos)
+    - cron: "17,47 * * * *"  # a cada 30 min, fora do :00/:30 (picos em que o GitHub atrasa ou pula)
   workflow_dispatch:         # botão "Run workflow": roda QA e PROD na hora
 
 jobs:
