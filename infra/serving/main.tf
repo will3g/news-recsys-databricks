@@ -15,7 +15,7 @@ locals {
 }
 
 resource "databricks_model_serving" "this" {
-  name = replace(var.schema, "_", "-") # news-recsys-qa · news-recsys-prod · news-recsys-dev-<usuário>
+  name = replace(var.schema, "_", "-") # news-recsys-qa - news-recsys-prod - news-recsys-dev-<usuário>
 
   config {
     served_entities {

@@ -6,7 +6,7 @@ data "github_repository" "this" {
   name = var.repository_name
 }
 
-# develop → qa · main → prod (o cd.yml escolhe o environment pela branch)
+# develop → qa - main → prod (o cd.yml escolhe o environment pela branch)
 resource "github_repository_environment" "env" {
   for_each    = toset(["qa", "prod"])
   repository  = data.github_repository.this.name

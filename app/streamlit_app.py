@@ -10,7 +10,6 @@ import pandas as pd
 import requests
 import streamlit as st
 from databricks import sql
-from sklearn.feature_extraction.text import TfidfVectorizer
 
 st.set_page_config(page_title="Recomendação de notícias", page_icon="📰", layout="wide")
 
@@ -49,16 +48,32 @@ def carregar(consulta: str) -> pd.DataFrame:
 ENDPOINT = CFG["schema"].replace("_", "-")  # mesma regra do Terraform (infra/serving)
 
 
-def recomendar_online(user_id: str) -> pd.DataFrame:
-    """Chama o serving endpoint (@champion): o top-10 é calculado na hora."""
+@st.cache_data(ttl=600)  # 1 chamada por pedido a cada 10 min (o Streamlit roda todas as abas a cada clique)
+def recomendar_online(user_id: str, lidas: str = "") -> tuple[pd.DataFrame, float]:
+    """Chama o serving endpoint (@champion): o top-10 é calculado na hora. Devolve também os segundos.
+
+    lidas vazio = leitor conhecido (user_id); lidas = "url1,url2" = perfil montado na hora.
+    """
+    inicio = time.perf_counter()
     resposta = requests.post(
         f"https://{CFG['server_hostname']}/serving-endpoints/{ENDPOINT}/invocations",
         headers={"Authorization": f"Bearer {CFG['access_token']}"},
-        json={"dataframe_records": [{"user_id": user_id}]},
-        timeout=120,
+        json={"dataframe_records": [{"user_id": user_id, "lidas": lidas}]},
+        timeout=15,  # parado (scale to zero), o endpoint demora a acordar: avisa em vez de travar o app
     )
     resposta.raise_for_status()
-    return pd.DataFrame(resposta.json()["predictions"])
+    return pd.DataFrame(resposta.json()["predictions"]), time.perf_counter() - inicio
+
+
+def mostrar_online(user_id: str, lidas: str = "", n: int = 10) -> None:
+    try:
+        online, segundos = recomendar_online(user_id, lidas)
+    except Exception as erro:  # endpoint não criado ou acordando (scale to zero); erro não vai p/ cache
+        st.warning(f"O endpoint não respondeu ({type(erro).__name__}: {str(erro)[:200]}). "
+                   "Ele já foi criado? Parado, ele leva alguns minutos para acordar: troque de aba e volte.")
+    else:
+        st.caption(f"{segundos:.1f} s na chamada ao endpoint - {len(online)} recomendações")
+        cards(online.sort_values("rank").head(n).merge(materias, on="url"))
 
 
 S = "workspace.{schema}"
@@ -69,17 +84,21 @@ historico = carregar(
 )
 metricas = carregar(f"SELECT * FROM {S}.model_metrics")
 materias = carregar(f"SELECT url, title, section, image_url, published_at FROM {S}.bronze_articles")
+similares = carregar(f"SELECT lida, rank, url FROM {S}.gold_similares")  # vizinhos de cada matéria
+recentes = materias.sort_values("published_at", ascending=False)
+titulos = dict(zip(recentes["url"], recentes["title"]))  # para escolher as matérias do perfil
 
 st.title("📰 Recomendação de notícias")
-st.caption("Matérias reais do O Globo · leitores e cliques sintéticos · modelo treinado no Databricks")
+st.caption("Matérias reais do O Globo - leitores e cliques sintéticos - modelo treinado no Databricks")
 st.caption(f"Dados: Lakehouse (workspace.{CFG['schema']})")
 
-aba_recs, aba_online, aba_perfil, aba_modelo = st.tabs(
-    ["Recomendações (Tabela Gold)", "Recomendações (Serving Endpoints)", "Monte seu perfil", "Modelo"]
-)
+aba_recs, aba_online, aba_perfil, aba_perfil_online, aba_modelo = st.tabs([
+    "Recomendações (Tabela Gold)", "Recomendações (Serving Endpoints)",
+    "Monte seu perfil (Tabela Gold)", "Monte seu perfil (Serving Endpoints)", "Modelo",
+])
 
 with aba_recs:
-    rotulos = {u.user_id: f"{u.user_id} · {u.persona}" for u in usuarios.itertuples()}
+    rotulos = {u.user_id: f"{u.user_id} - {u.persona}" for u in usuarios.itertuples()}
     usuario = st.selectbox("Leitor", sorted(set(recs["user_id"])), format_func=rotulos.get)
     esquerda, direita = st.columns([1, 2], gap="large")
 
@@ -88,7 +107,7 @@ with aba_recs:
         lidas = historico[historico["user_id"] == usuario].sort_values("event_ts", ascending=False)
         st.bar_chart(lidas["section"].value_counts(), horizontal=True, height=200)
         for m in lidas.head(8).itertuples():
-            st.markdown(f"- [{texto(m.title)}]({m.url}) · `{m.section}`")
+            st.markdown(f"- [{texto(m.title)}]({m.url}) - `{m.section}`")
 
     with direita:
         st.subheader("Recomendado")
@@ -100,31 +119,26 @@ with aba_online:
     st.caption(f"Mesmo modelo @champion, calculado na hora pelo serving endpoint `{ENDPOINT}` "
                "(a aba Tabela Gold mostra o que o Job pré-calculou).")
     leitor = st.selectbox("Leitor", sorted(set(recs["user_id"])), format_func=rotulos.get, key="online")
-    if st.button("Chamar endpoint"):  # botão: cada interação no Streamlit roda o script de novo
-        inicio = time.perf_counter()
-        try:
-            online = recomendar_online(leitor)
-        except Exception as erro:  # endpoint ainda não criado ou acordando (scale to zero)
-            st.warning(f"O endpoint não respondeu ({type(erro).__name__}: {str(erro)[:200]}). "
-                       "Ele já foi criado? Parado, a 1ª chamada pode levar alguns minutos: tente de novo.")
-        else:
-            st.caption(f"{time.perf_counter() - inicio:.1f} s · {len(online)} recomendações")
-            cards(online.sort_values("rank").merge(materias, on="url"))
+    mostrar_online(leitor)
 
 with aba_perfil:
-    st.caption("Leitor novo (sem cliques): recomendação calculada na hora pelo conteúdo + recência, "
-               "como a parte de conteúdo do modelo híbrido.")
-    materias = materias.sort_values("published_at", ascending=False).reset_index(drop=True)
-    lidas = st.multiselect("Matérias que você leu", materias.index, format_func=materias["title"].get)
+    st.caption("Leitor novo (sem cliques), em batch: o Job pré-calculou os vizinhos de cada matéria "
+               "(gold_similares) com o @champion; aqui somamos os votos dos vizinhos das que você marcou.")
+    lidas = st.multiselect("Matérias que você leu", list(titulos), format_func=titulos.get, key="perfil")
     if lidas:
-        T = TfidfVectorizer().fit_transform(materias["title"] + " " + materias["section"])
-        publicada = pd.to_datetime(materias["published_at"], utc=True, format="mixed")
-        idade_h = (publicada.max() - publicada).dt.total_seconds().to_numpy() / 3600
-        score = (T @ T[lidas].mean(axis=0).T).A1 * 0.5 ** (idade_h / 24)  # parecida × recente
-        score[lidas] = 0  # não recomenda o que já leu
-        cards(materias.iloc[score.argsort()[::-1][:9]])
+        votos = similares[similares["lida"].isin(lidas) & ~similares["url"].isin(lidas)]
+        votos = votos.assign(voto=1 / votos["rank"]).groupby("url", as_index=False)["voto"].sum()
+        cards(votos.nlargest(9, "voto").merge(materias, on="url"))  # 1º vizinho vale 1, o 2º 1/2...
+
+with aba_perfil_online:
+    st.caption(f"Leitor novo (sem cliques), online: o serving endpoint `{ENDPOINT}` pontua o seu perfil "
+               "inteiro na hora (exato; a aba Tabela Gold é uma aproximação pré-calculada).")
+    lidas = st.multiselect("Matérias que você leu", list(titulos), format_func=titulos.get, key="online2")
+    if lidas:
+        mostrar_online("perfil", ",".join(lidas), n=9)
 
 with aba_modelo:
     st.subheader("Treinos registrados (tabela model_metrics)")
     st.dataframe(metricas.sort_values("avaliado_em", ascending=False), hide_index=True)
-    st.caption("O vencedor só vira @champion se o NDCG@10 dele superar o do campeão atual.")
+    st.caption("O vencedor só vira @champion se chegaram matérias novas (ou o contrato do modelo mudou) "
+               "e ele supera a popularidade na prova de hoje.")

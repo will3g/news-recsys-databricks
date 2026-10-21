@@ -1,10 +1,11 @@
 # Ambiente: dev (padrão, isolado) para desenvolvimento
 TARGET  ?= dev
-# O nome do schema vem do databricks.yml (dev: news_recsys_dev_<seu usuário> · qa/prod: news_recsys_<ambiente>)
+# O nome do schema vem do databricks.yml (dev: news_recsys_dev_<seu usuário> - qa/prod: news_recsys_<ambiente>)
 SCHEMA   = $(shell databricks bundle validate -t $(TARGET) -o json 2>/dev/null | jq -r .variables.schema.value)
 VOLUME   = /Volumes/workspace/$(SCHEMA)/raw
 ENDPOINT = $(subst _,-,$(SCHEMA))
 LEITOR  ?= u_000
+LIDAS   ?=
 SITEMAP  = https://oglobo.globo.com/sitemap/oglobo/news.xml
 DATABRICKS_INSTALL_URL = https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh
 GH_OWNER ?= $(shell gh api user -q .login 2>/dev/null)
@@ -59,8 +60,8 @@ deploy: ## Publica notebooks + Job no workspace (TARGET=dev|qa|prod)
 run: ## Executa o Job (dados → treino → recomendações)
 	databricks bundle run recsys -t $(TARGET)
 
-predict: ## Inferência online pelo serving endpoint: top-10 do leitor (LEITOR=u_000)
-	databricks serving-endpoints query $(ENDPOINT) --json '{"dataframe_records": [{"user_id": "$(LEITOR)"}]}'
+predict: ## Inferência online pelo serving endpoint (LEITOR=u_000 - perfil novo: LIDAS=url1,url2)
+	databricks serving-endpoints query $(ENDPOINT) --json '{"dataframe_records": [{"user_id": "$(LEITOR)", "lidas": "$(LIDAS)"}]}'
 
 db-destroy: ## Apaga do Databricks o endpoint, o Job, os notebooks, o schema (tabelas, Volume, modelo) e o experimento
 	@printf "Apagar o Job, o endpoint e TUDO em workspace.$(SCHEMA)? [s/N] " && read r && [ "$$r" = s ]
