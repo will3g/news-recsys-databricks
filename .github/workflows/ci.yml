@@ -24,15 +24,16 @@ jobs:
       - name: Bundle válido (qa e prod)
         run: databricks bundle validate -t qa && databricks bundle validate -t prod
 
-  infra-plan:                # o que o merge vai mudar no GitHub (sem aplicar)
+  infra-plan:                # o que o merge vai mudar no GitHub e no Databricks (sem aplicar)
     needs: test
     runs-on: ubuntu-latest
     env:
       GITHUB_TOKEN: ${{ secrets.TF_GITHUB_TOKEN }}
       GH_OWNER: ${{ github.repository_owner }}
+      TARGET: ${{ github.base_ref == 'main' && 'prod' || 'qa' }}   # PR para main → PROD
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
         with: { terraform_wrapper: false }
       - uses: databricks/setup-cli@main
-      - run: make tf-plan
+      - run: make tf-plan tf-db-plan

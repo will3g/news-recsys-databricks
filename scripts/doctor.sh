@@ -3,9 +3,9 @@
 # Funciona em macOS, Linux e Windows (via WSL2). POSIX sh - não precisa de bash.
 #
 # Uso: sh scripts/doctor.sh [ferramenta-opcional ...]
-#   ex.: sh scripts/doctor.sh terraform gh jq
+#   ex.: sh scripts/doctor.sh gh
 
-REQUIRED="python3 make curl unzip git databricks"
+REQUIRED="python3 make curl unzip git databricks jq terraform"
 OPTIONAL="$*"
 
 # --- Sistema operacional -----------------------------------------------------------

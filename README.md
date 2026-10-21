@@ -1,7 +1,7 @@
 # Recomendação de notícias com MLOps no Databricks
 
-Um recomendador de notícias que **se re-treina sozinho todo dia** e só troca o modelo em
-produção quando o novo é melhor.
+Um recomendador de notícias que **se re-treina sozinho a cada 30 min** e só troca o modelo em
+produção quando chegam matérias novas e o novo passa na prova (melhor que o baseline).
 
 - **Dados:** matérias **reais** do sitemap do O Globo + leitores e cliques **sintéticos**.
 - **Modelos:** popularidade (baseline) Vs item-CF Vs **híbrido** (recomenda até matéria nova).
@@ -10,7 +10,7 @@ produção quando o novo é melhor.
 
 ```mermaid
 flowchart LR
-    GH["GitHub Actions<br/>06:00"] -- "1: sitemap" --> V[("Volume")]
+    GH["GitHub Actions<br/>a cada 30 min"] -- "1: sitemap" --> V[("Volume")]
     V --> N1["01_dados"] --> N2["02_treino<br/>MLflow + gate"] --> N3["03_recomendacoes"]
     N2 -- "@champion" --> UC[("Unity Catalog")]
     N3 --> G[("gold_recommendations")] --> APP["App Streamlit"]
@@ -26,9 +26,10 @@ flowchart LR
 | `notebooks/02_treino.ipynb` | 3 modelos, MLflow, registro no Unity Catalog e quality gate |
 | `notebooks/03_recomendacoes.ipynb` | top-10 de cada leitor (`gold_recommendations`) + monitoramento |
 | `databricks.yml`, `resources/job.yml` | o Job (3 tasks) descrito em código (Asset Bundle) |
-| `app/streamlit_app.py` | o app (lê a tabela gold; aba "Monte seu perfil" recomenda na hora para um leitor novo; sem conexão, usa `app/sample_data`) |
-| `.github/workflows/` | `ci.yml` (lint + validação), `cd.yml` (deploy), `ingest.yml` (cron diário) |
+| `app/streamlit_app.py` | o app (aba Tabela Gold: lê a gold, batch; aba Serving Endpoints: chama o endpoint, online; aba "Monte seu perfil" recomenda na hora para um leitor novo) |
+| `.github/workflows/` | `ci.yml` (lint + validação), `cd.yml` (deploy), `ingest.yml` (a cada 30 min, QA e PROD) |
 | `infra/github/` | Terraform: repositório, secrets e proteção da `main` |
+| `infra/databricks/` | Terraform: schema e Volume de QA e PROD (o dev usa `make setup`) |
 | `docs/` | arquitetura, guia do professor, roteiro da aula |
 
 > Todo o código do modelo está **dentro dos notebooks**.
@@ -52,7 +53,7 @@ flowchart LR
    - `qa` (merge na `develop`)
    - `prod` (merge na `main`)
    
-> Cada um tem schema, Job, modelo e experimento próprios (`news_recsys_<ambiente>`). Qualquer comando do `make` aceita `TARGET=qa` ou `TARGET=prod`.
+> Cada um tem schema, Job, modelo e experimento próprios (`news_recsys_<ambiente>`; no dev, um por pessoa: `news_recsys_dev_<usuário>`). Qualquer comando do `make` aceita `TARGET=qa` ou `TARGET=prod`.
 
 ## Instalação (macOS, Linux e Windows)
 
@@ -76,24 +77,24 @@ make doctor        # confere o que está instalado
 ```bash
 make db-install
 make db-configure      # URL do workspace + token
-make setup
-make deploy
-make run               # ~5 min; acompanhe em Jobs & Pipelines
+make setup             # Cria o unity catalog
+make deploy            # Upload dos notebooks + Cria o Job no workspace
+make run               # databricks.yml + resources/job.yml: executa Jobs & Pipelines 
 ```
 
 4. Para visualizar as recomendações, vai em **SQL Editor**:
 ```sql
 WITH lidas AS (
 SELECT u.persona, a.section, count(*) AS n
-FROM workspace.news_recsys_dev.silver_clicks c
-JOIN workspace.news_recsys_dev.silver_users u USING (user_id)
-JOIN workspace.news_recsys_dev.bronze_articles a USING (url)
+FROM workspace.news_recsys_dev_<seu_usuario>.silver_clicks c
+JOIN workspace.news_recsys_dev_<seu_usuario>.silver_users u USING (user_id)
+JOIN workspace.news_recsys_dev_<seu_usuario>.bronze_articles a USING (url)
 GROUP BY ALL
 ),
 recomendadas AS (
     SELECT u.persona, g.section, count(*) AS n
-    FROM workspace.news_recsys_dev.gold_recommendations g
-    JOIN workspace.news_recsys_dev.silver_users u USING (user_id)
+    FROM workspace.news_recsys_dev_<seu_usuario>.gold_recommendations g
+    JOIN workspace.news_recsys_dev_<seu_usuario>.silver_users u USING (user_id)
     GROUP BY ALL
 )
 SELECT persona, section,
@@ -108,6 +109,7 @@ ORDER BY persona, pct_lidas DESC
 5. Volta para o **terminal** e executa:
 ```bash
 make install
+cp app/.streamlit/secrets.toml.example app/.streamlit/secrets.toml   # preencha (schema = "news_recsys_dev_<seu_usuario>")
 make app
 ```
 > Realize os testes locais e veja se está funcionando
@@ -136,12 +138,14 @@ make gh-repo
 8. Secrets e primeiro push:
 ```bash
 make gh-secrets
+```
+```bash
 make gh-push
 ```
 
 9. **Acompanhe a esteira** em **Actions** → `cd` (develop = QA, main = PROD):
 ```yml
-infra (Terraform) → databricks (setup + deploy + run, ~5 min) → streamlit
+infra (Terraform: GitHub + Databricks) → databricks (snapshot + deploy + run, ~5 min) → serving (endpoint @champion) → streamlit
 ```
 > Se não disparar: **Actions** → `cd` → *Run workflow* → escolha a branch.
 
@@ -174,6 +178,23 @@ catalog = "workspace"
 schema = "news_recsys_<qa|prod>"
 ```
 > Depois: **Manage app** → ⋮ → *Reboot app*.
+
+12. Serving Endpoints: Consumindo modelo por inferência (depende do caso de uso)
+```bash
+make tf-serving-plan tf-serving-apply   # dev: cria o endpoint news-recsys-dev-<seu-usuario> (1º build: 10-20 min)
+make predict                            # top-10 do leitor u_000 (LEITOR=u_042 para outro)
+make predict TARGET=qa                  # QA/PROD: o endpoint é criado pela esteira (job serving)
+```
+> Pela UI: **Serving** → o endpoint → *Query endpoint* → `{"dataframe_records": [{"user_id": "u_000"}]}`.
+> O endpoint sempre serve a versão `@champion`; com *scale to zero*, a 1ª chamada após um tempo parado demora.
+
+13. Destruir todo o ambiente provisionado
+```bash
+make db-destroy
+make db-destroy TARGET=qa
+make db-destroy TARGET=prod
+make gh-destroy
+```
 
 ## Custos
 

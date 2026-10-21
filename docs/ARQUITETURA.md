@@ -10,7 +10,7 @@ flowchart TB
         direction LR
         CI["ci.yml<br/>lint no PR"]
         CD["cd.yml<br/>deploy"]
-        ING["ingest.yml<br/>06:00"]
+        ING["ingest.yml<br/>a cada 30 min"]
     end
 
     subgraph DBX["Databricks Free Edition"]
@@ -46,7 +46,7 @@ flowchart TB
 | # | O que acontece |
 |---|---|
 | 0a: 0b | (só quando há merge na `main`) CI verde → `cd.yml` publica o Job |
-| 1–3 | todo dia o GitHub baixa o sitemap, envia ao Volume e roda o Job |
+| 1–3 | a cada 30 min o GitHub baixa o sitemap, envia ao Volume e roda o Job (QA e PROD) |
 | 4–5 | `01_dados` lê os XMLs, limpa (lista curta + filtro de template), compara com a carga anterior (`data_monitoring`), grava as matérias e simula os cliques |
 | 6–7 | `02_treino` compara 3 modelos no MLflow; o vencedor só vira `@champion` se for melhor |
 | 8–10 | `03_recomendacoes` usa o `@champion` e grava o top-10 de cada leitor |
@@ -69,12 +69,13 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    DEV["dev<br/>make setup deploy run<br/>news_recsys_dev"]
+    DEV["dev<br/>make setup deploy run<br/>news_recsys_dev_usuário<br/>(um por pessoa)"]
     F["feature/*"] -- "1: PR + CI" --> D["develop"]
     D -- "2: cd.yml" --> QA["QA<br/>news_recsys_qa<br/>app: branch develop"]
     D -- "3: PR + CI" --> M["main"]
     M -- "4: cd.yml" --> PROD["PROD<br/>news_recsys_prod<br/>app: branch main"]
-    ING["ingest.yml<br/>06:00"] -- "5: todo dia" --> PROD
+    ING["ingest.yml<br/>a cada 30 min"] -- "5: a cada 30 min" --> PROD
+    ING -- "5" --> QA
 ```
 
 | # | O que acontece |
@@ -82,7 +83,7 @@ flowchart LR
 | — | **dev**: cada pessoa testa no seu ambiente isolado, pelo `make` |
 | 1–2 | PR para `develop` roda o CI (`test` + plano do Terraform); o merge roda o CD: `infra` → `databricks` (Job em **QA**) → `streamlit` |
 | 3–4 | QA ok → PR `develop` → `main`; o merge publica e roda o Job em **PROD** |
-| 5 | o ingest diário só alimenta PROD |
+| 5 | o ingest (a cada 30 min) alimenta QA e PROD e atualiza o serving endpoint de cada um |
 
 > Os três ambientes estão no **mesmo workspace** (a Free Edition só tem um), separados por schema
 e pasta. O ideal é que, cada ambiente tenha o seu workspace.
@@ -92,7 +93,7 @@ e pasta. O ideal é que, cada ambiente tenha o seu workspace.
 ```mermaid
 flowchart LR
     MAN["make gh-repo / gh-secrets<br/>(manual, 1x)"] -- "0: repo + secrets" --> GA["GitHub Actions<br/>ci.yml: cd.yml"]
-    GA -- "1: job infra" --> TF["Terraform (state no Volume)<br/>environments qa/prod: URLs das apps: proteção das branches"]
+    GA -- "1: job infra" --> TF["Terraform (state no Volume)<br/>environments qa/prod: URLs das apps: proteção das branches<br/>+ schema e Volume de QA/PROD<br/>+ serving endpoint @champion (dev/qa/prod)"]
     GA -- "2: bundle deploy / run" --> DAB["Asset Bundle<br/>Job de 3 tasks"]
     DAB -- "3: treino" --> ML["MLflow + Unity Catalog<br/>versões e @champion"]
     ML -- "4: tabela gold" --> ST["Streamlit Cloud<br/>2 apps: develop e main<br/>(configurado pela UI)"]

@@ -1,7 +1,10 @@
-# Ambiente: dev (padrão, isolado) | qa | prod  →  ex.: make deploy TARGET=qa
+# Ambiente: dev (padrão, isolado) para desenvolvimento
 TARGET  ?= dev
-SCHEMA   = news_recsys_$(TARGET)
+# O nome do schema vem do databricks.yml (dev: news_recsys_dev_<seu usuário> · qa/prod: news_recsys_<ambiente>)
+SCHEMA   = $(shell databricks bundle validate -t $(TARGET) -o json 2>/dev/null | jq -r .variables.schema.value)
 VOLUME   = /Volumes/workspace/$(SCHEMA)/raw
+ENDPOINT = $(subst _,-,$(SCHEMA))
+LEITOR  ?= u_000
 SITEMAP  = https://oglobo.globo.com/sitemap/oglobo/news.xml
 DATABRICKS_INSTALL_URL = https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh
 GH_OWNER ?= $(shell gh api user -q .login 2>/dev/null)
@@ -9,16 +12,18 @@ GH_REPO   = $(GH_OWNER)/news-recsys-databricks
 # Terraform: no Actions o GITHUB_TOKEN vem do secret TF_GITHUB_TOKEN; local, do gh
 TF_ENV    = GITHUB_TOKEN=$${GITHUB_TOKEN:-$$(gh auth token)} TF_VAR_github_owner=$(GH_OWNER)
 TF_STATE  = dbfs:/Volumes/workspace/default/tfstate/github.tfstate
+TF_DB_STATE = dbfs:/Volumes/workspace/default/tfstate/databricks-$(TARGET).tfstate
+TF_SERVING_STATE = dbfs:/Volumes/workspace/default/tfstate/serving-$(SCHEMA).tfstate
 
-.PHONY: help doctor gh-login db-install db-configure install setup sitemap deploy run db-destroy lint app \
-	gh-repo gh-secrets gh-push gh-destroy tf-plan tf-apply
+.PHONY: help doctor gh-login db-install db-configure install setup snapshot sitemap deploy run predict db-destroy \
+	lint app gh-repo gh-secrets gh-push gh-destroy tf-plan tf-apply tf-db-plan tf-db-apply tf-serving-plan tf-serving-apply
 
 help: ## Mostra os comandos
 	@grep -E '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
 # ---- Preparação ---------------------------------------------------------------
 doctor: ## Confere as ferramentas instaladas (macOS, Linux, Windows/WSL)
-	@sh scripts/doctor.sh jq terraform gh
+	@sh scripts/doctor.sh gh
 
 db-install: ## Instala a Databricks CLI (script oficial)
 	curl -fsSL $(DATABRICKS_INSTALL_URL) | sh
@@ -32,9 +37,12 @@ install: ## Ambiente Python local (lint + app)
 	.venv/bin/pip install -r requirements-dev.txt
 
 # ---- Databricks ----------------------------------------------------------------
-setup: ## Cria schema e Volume e envia o sitemap de exemplo
+setup: ## (dev) Cria o seu schema e Volume e envia o sitemap de exemplo (QA/PROD: Terraform)
 	-databricks schemas create $(SCHEMA) workspace
 	-databricks volumes create workspace $(SCHEMA) raw MANAGED
+	$(MAKE) snapshot
+
+snapshot: ## Envia o sitemap de exemplo para o Volume
 	databricks fs mkdirs dbfs:$(VOLUME)/sitemaps
 	databricks fs cp data/sitemap_snapshot.xml dbfs:$(VOLUME)/sitemaps/sitemap_snapshot.xml --overwrite
 
@@ -51,9 +59,13 @@ deploy: ## Publica notebooks + Job no workspace (TARGET=dev|qa|prod)
 run: ## Executa o Job (dados → treino → recomendações)
 	databricks bundle run recsys -t $(TARGET)
 
-db-destroy: ## Apaga do Databricks o Job, os notebooks, o schema (tabelas, Volume, modelo) e o experimento
-	@printf "Apagar o Job e TUDO em workspace.$(SCHEMA)? [s/N] " && read r && [ "$$r" = s ]
-# --force-lock: um deploy interrompido deixa o lock e travaria o destroy
+predict: ## Inferência online pelo serving endpoint: top-10 do leitor (LEITOR=u_000)
+	databricks serving-endpoints query $(ENDPOINT) --json '{"dataframe_records": [{"user_id": "$(LEITOR)"}]}'
+
+db-destroy: ## Apaga do Databricks o endpoint, o Job, os notebooks, o schema (tabelas, Volume, modelo) e o experimento
+	@printf "Apagar o Job, o endpoint e TUDO em workspace.$(SCHEMA)? [s/N] " && read r && [ "$$r" = s ]
+	-databricks serving-endpoints delete $(ENDPOINT)
+	-databricks fs rm $(TF_SERVING_STATE)
 	-databricks bundle destroy -t $(TARGET) --auto-approve --force-lock
 	-databricks schemas delete workspace.$(SCHEMA) --force
 	-databricks workspace delete "/Users/$$(databricks current-user me | jq -r .userName)/$(SCHEMA)"
@@ -63,7 +75,7 @@ db-destroy: ## Apaga do Databricks o Job, os notebooks, o schema (tabelas, Volum
 lint: ## Lint dos notebooks e do app
 	.venv/bin/ruff check notebooks app
 
-app: ## Roda o app Streamlit (sem secrets usa app/sample_data)
+app: ## Roda o app Streamlit (lê o Databricks via app/.streamlit/secrets.toml)
 	.venv/bin/streamlit run app/streamlit_app.py
 
 # ---- GitHub: preparação manual, uma vez (a esteira não cria as próprias credenciais) ----
@@ -98,3 +110,24 @@ tf-plan: ## terraform plan (baixa o state do Volume workspace.default.tfstate)
 tf-apply: ## terraform apply do plano e devolve o state ao Volume
 	$(TF_ENV) terraform -chdir=infra/github apply -input=false tfplan
 	databricks fs cp infra/github/terraform.tfstate $(TF_STATE) --overwrite
+
+tf-db-plan: ## terraform plan da plataforma no Databricks: schema + Volume (TARGET=qa|prod)
+	@[ "$(TARGET)" != dev ] || { echo "dev não usa Terraform: make setup"; exit 1; }
+	-@databricks volumes create workspace default tfstate MANAGED >/dev/null 2>&1
+	-@databricks fs cp $(TF_DB_STATE) infra/databricks/$(TARGET).tfstate --overwrite 2>/dev/null
+	terraform -chdir=infra/databricks init -input=false -reconfigure -backend-config=path=$(TARGET).tfstate
+	TF_VAR_target=$(TARGET) terraform -chdir=infra/databricks plan -input=false -out=tfplan
+
+tf-db-apply: ## terraform apply do plano do Databricks e devolve o state ao Volume
+	terraform -chdir=infra/databricks apply -input=false tfplan
+	databricks fs cp infra/databricks/$(TARGET).tfstate $(TF_DB_STATE) --overwrite
+
+tf-serving-plan: ## terraform plan do serving endpoint (@champion) do ambiente (TARGET=dev|qa|prod)
+	-@databricks volumes create workspace default tfstate MANAGED >/dev/null 2>&1
+	-@databricks fs cp $(TF_SERVING_STATE) infra/serving/serving-$(SCHEMA).tfstate --overwrite 2>/dev/null
+	terraform -chdir=infra/serving init -input=false -reconfigure -backend-config=path=serving-$(SCHEMA).tfstate
+	TF_VAR_schema=$(SCHEMA) terraform -chdir=infra/serving plan -input=false -out=tfplan
+
+tf-serving-apply: ## terraform apply do serving (o 1º build leva 10-20 min) e devolve o state ao Volume
+	terraform -chdir=infra/serving apply -input=false tfplan
+	databricks fs cp infra/serving/serving-$(SCHEMA).tfstate $(TF_SERVING_STATE) --overwrite
