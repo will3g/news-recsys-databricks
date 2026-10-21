@@ -1,4 +1,4 @@
-# CD: merge na develop → QA · merge na main → PROD.
+# CD: merge na develop → QA - merge na main → PROD.
 #   infra      → Terraform do GitHub (environments, URLs das apps, proteção das branches)
 #                e do Databricks (schema + Volume do ambiente)
 #   databricks → envia o sitemap de exemplo, publica o Job e roda o pipeline no ambiente
