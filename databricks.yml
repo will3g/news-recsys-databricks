@@ -1,6 +1,6 @@
 # Databricks Asset Bundle: descreve o Job em código e publica com `make deploy`.
 # 3 ambientes no mesmo workspace, separados por schema e pasta:
-#   dev  → make deploy               (seu, isolado, prefixo [dev <usuário>])
+#   dev  → make deploy               (de cada pessoa: schema news_recsys_dev_<usuário>, prefixo [dev <usuário>])
 #   qa   → merge na develop (cd.yml)  ou  make deploy TARGET=qa
 #   prod → merge na main    (cd.yml)  ou  make deploy TARGET=prod
 bundle:
@@ -18,6 +18,8 @@ targets:
   dev:
     mode: development
     default: true
+    variables:
+      schema: news_recsys_dev_${workspace.current_user.short_name}   # um schema por pessoa
 
   qa:
     mode: production
