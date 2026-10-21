@@ -109,7 +109,7 @@ ORDER BY persona, pct_lidas DESC
 5. Volta para o **terminal** e executa:
 ```bash
 make install
-cp app/.streamlit/secrets.toml.example app/.streamlit/secrets.toml   # preencha (schema = "news_recsys_dev_<seu_usuario>")
+cp app/.streamlit/secrets.toml.example app/.streamlit/secrets.toml  # preencha o arquivo
 make app
 ```
 > Realize os testes locais e veja se está funcionando
@@ -117,10 +117,12 @@ make app
 6. **GitHub (uma vez):** cria o repositório e liga a esteira.
 ```bash
 make gh-login
+```
+```bash
 make gh-repo
 ```
 
-7. **Token do GitHub para o Terraform da esteira**
+7. **Permissões para o Token do GitHub**
 ```yml
 # TF_GITHUB_TOKEN: Settings → Developer settings → o token → Edit → Repository access
 7.1: **Repository access:** *Only select repositories* → `will3g/news-recsys-databricks`
