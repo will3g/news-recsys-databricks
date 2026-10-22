@@ -4,6 +4,8 @@
 #   databricks → envia o sitemap de exemplo, publica o Job e roda o pipeline no ambiente
 #   serving    → Terraform do serving endpoint: passa a servir o @champion que o Job acabou de definir
 #   streamlit  → a app do ambiente se atualiza sozinha pela branch; aqui conferimos se responde
+# serving e streamlit rodam em paralelo depois do Job: a app (Tabela Gold) já pode ser aberta
+# enquanto o endpoint troca de versão (até lá ele segue servindo a versão anterior).
 name: cd
 
 on:
@@ -52,8 +54,8 @@ jobs:
       - uses: databricks/setup-cli@main
       - run: make tf-serving-plan tf-serving-apply TARGET=$TARGET
 
-  streamlit:
-    needs: serving
+  streamlit:                             # em paralelo ao serving: não espera o endpoint
+    needs: databricks
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'prod' || 'qa' }}
     steps:
