@@ -196,7 +196,7 @@ make gh-push
 
 10. **Acompanhe a esteira** em **Actions** → `cd` (develop = QA, main = PROD):
 ```yml
-infra (Terraform: GitHub + Databricks) → databricks (snapshot + deploy + run, ~5 min) → serving (endpoint @champion) → streamlit
+infra (Terraform: GitHub + Databricks) → databricks (snapshot + deploy + run, ~5 min) → serving (endpoint @champion) e streamlit, em paralelo
 ```
 > Se não disparar: **Actions** → `cd` → *Run workflow* → escolha a branch.
 
