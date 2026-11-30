@@ -66,9 +66,6 @@ flowchart LR
 | Custo de armazenamento | Geralmente baixo (S3/ADLS) | Geralmente mais alto, dependendo da plataforma | Geralmente baixo (S3/ADLS) |
 | Performance em SQL/BI | Depende do motor e da organização dos dados | Alta, otimizada para consultas analíticas | Alta, com otimizações e tabelas gerenciadas |
 | Suporte a IA e Data Science | Excelente para dados brutos e diversos formatos | Bom para dados estruturados | Excelente para dados brutos e estruturados |
-| Transações ACID | Não nativas para arquivos comuns | Geralmente suportadas nativamente | Disponíveis via formatos de tabela compatíveis |
-| Governança e qualidade | Exigem configuração adicional | Geralmente integradas ou suportadas pela plataforma | Podem ser integradas por meio de catálogo, regras e metadados |
-| Duplicação de dados | Pode ocorrer entre ferramentas | Pode exigir cópias para carga e análise | Pode reduzir cópias ao compartilhar os mesmos dados |
 
 ## Modelos de ML utilizados nesse projeto
 
@@ -108,7 +105,7 @@ make doctor        # confere o que está instalado
 
 1. Conta Free Edition: <https://www.databricks.com/learn/free-edition>.
 
-2. Token: avatar → **Settings** → **Developer** → **Access tokens** → *Generate new token*.
+2. Token: avatar → **Settings** → **Developer** → **Access tokens** → all-apis → *Generate new token*.
 
 3. No terminal, na pasta do projeto:
 ```bash
