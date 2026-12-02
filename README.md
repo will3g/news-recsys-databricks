@@ -100,7 +100,7 @@ flowchart LR
 | Windows | PowerShell como administrador: `wsl --install -d Ubuntu-24.04`, depois `sudo apt install -y python3 python3-venv make curl unzip git jq` |
 
 ```bash
-make doctor        # confere o que está instalado (se der erro nesse comando, falta instalar o 'make')
+make doctor       # confere o que está instalado (se der erro nesse comando, falta instalar o 'make')
 ```
 
 Depedências para execução do projeto no ambiete local:
