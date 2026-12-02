@@ -22,7 +22,7 @@ flowchart LR
 
 | Pasta / arquivo | Para quê |
 |---|---|
-| `notebooks/01_dados.ipynb` | sitemap → matérias (`bronze_articles`) + alerta de mudança nos dados (`data_monitoring`) + cliques sintéticos (`silver_*`) |
+| `notebooks/01_dados.ipynb` | sitemap -> matérias (`bronze_articles`) + alerta de mudança nos dados (`data_monitoring`) + cliques sintéticos (`silver_*`) |
 | `notebooks/02_treino.ipynb` | 3 modelos, MLflow, registro no Unity Catalog e quality gate |
 | `notebooks/03_recomendacoes.ipynb` | top-10 de cada leitor (`gold_recommendations`), vizinhos de cada matéria para leitor novo (`gold_similares`) + monitoramento |
 | `databricks.yml`, `resources/job.yml` | o Job (3 tasks) descrito em código (Asset Bundle) |
@@ -38,7 +38,8 @@ flowchart LR
 
 | Termo | Em uma linha |
 |---|---|
-| Workspace | o "site" do Databricks da sua conta |
+| Workspace | ambiente Databricks na nuvem onde usuários trabalham, e executam demais coisas |
+| Schema | usado para agrupar e nomear dados de forma organizada hierarquicamente |
 | Unity Catalog | catálogo de dados e modelos: `workspace.news_recsys_dev.tabela` |
 | Volume | pasta de arquivos dentro do catálogo (`/Volumes/workspace/news_recsys_dev/raw/`) |
 | Delta | formato das tabelas (Parquet + histórico de versões) |
@@ -95,17 +96,30 @@ flowchart LR
 
 | Sistema | Antes de começar |
 |---|---|
-| macOS | `xcode-select --install` |
+| macOS | `xcode-select --install`, e `brew install python@3.12 jq` |
 | Linux (Ubuntu/Debian) | `sudo apt install -y python3 python3-venv make curl unzip git jq` |
-| Windows | PowerShell como administrador: `wsl --install -d Ubuntu-24.04`, depois use o terminal do Ubuntu |
+| Windows | PowerShell como administrador: `wsl --install -d Ubuntu-24.04`, depois `sudo apt install -y python3 python3-venv make curl unzip git jq` |
 
 ```bash
-make doctor        # confere o que está instalado
+make doctor       # confere o que está instalado (se der erro nesse comando, falta instalar o 'make')
+```
+
+Depedências para execução do projeto no ambiete local:
+```bash
+  [ok]    python3     3.15.0
+  [ok]    make        GNU Make 3.81
+  [ok]    curl        curl 8.7.1
+  [ok]    unzip       UnZip 6.00
+  [ok]    git         git version 2.54.0
+  [ok]    databricks  Databricks CLI v1.14.0 (make db-install)
+  [ok]    jq
+  [ok]    terraform   Terraform v1.8.5
+  [ok]    gh          gh version 2.93.0 (2026-05-27)
 ```
 
 1. Conta Free Edition: <https://www.databricks.com/learn/free-edition>.
 
-2. Token: avatar → **Settings** → **Developer** → **Access tokens** → all-apis → *Generate new token*.
+2. Token: avatar -> **Settings** -> **Developer** -> **Access tokens** -> all-apis -> *Generate new token*.
 
 3. No terminal, na pasta do projeto:
 ```bash
@@ -150,7 +164,21 @@ make predict                                  # leitor conhecido (LEITOR=u_000)
 ```bash
 make predict LIDAS=<url1>,<url2>              # perfil de leitor novo: as matérias que ele leu
 ```
-> O endpoint sempre serve a versão `@champion`; com *scale to zero*, a 1ª chamada após um tempo parado demora.
+
+**Batch**
+- Calcula antes, de forma agendada (Job, cron), e não por pedido.
+- Processa todos os registros de uma vez e grava o resultado numa tabela ou arquivo.
+- Quem consome lê o resultado pronto: o modelo não roda na hora do uso.
+- Só cobre entradas conhecidas no momento da execução.
+- Se falhar, o consumidor continua lendo o último resultado bom.
+- É possível cachear para melhor resiliência arquitetural e tempo de resposta.
+
+**Serving Endpoints**
+- Calcula sob demanda, a cada requisição (API HTTP).
+- Processa só a entrada recebida, geralmente uma ou poucas por chamada.
+- Quem consome espera a resposta do modelo.
+- Se falhar, o consumidor fica sem resposta e precisa de fallback.
+- Prioriza latência baixa, a infraestrutura fica de pé, ou "acorda" com atraso se usar scale to zero.
 
 6. Volta para o **terminal** e executa:
 ```bash
@@ -158,7 +186,11 @@ make install
 cp app/.streamlit/secrets.toml.example app/.streamlit/secrets.toml  # preencha o arquivo
 make app
 ```
-> Realize os testes locais e veja se está funcionando
+**Onde ficam os arquivos do projeto no databricks?**
+- dev: `Home -> .bundle -> news-recsys-databricks -> dev -> files -> notebooks`
+- qa: `Workspace -> Shared -> .bundle -> news-recsys-databricks -> qa -> files -> notebooks`
+- prod: `Workspace -> Shared -> .bundle -> news-recsys-databricks -> prod -> files -> notebooks`
+- tfstate: `Service Catalog -> Volumes`
 
 7. **GitHub (uma vez):** cria o repositório e liga a esteira.
 ```bash
@@ -170,17 +202,17 @@ make gh-repo
 
 8. **Permissões para o Token do GitHub**
 ```yml
-# TF_GITHUB_TOKEN: Settings → Developer settings → o token → Edit → Repository access
-7.1: **Repository access:** *Only select repositories* → `will3g/news-recsys-databricks`
-7.2: **Permissions → Repositories → + Add permissions:**
-7.3:
+# TF_GITHUB_TOKEN: Settings -> Developer settings -> o token -> Edit -> Repository access
+8.1: **Repository access:** *Only select repositories* -> `will3g/news-recsys-databricks`
+8.2: **Permissions -> Repositories -> + Add permissions:**
+8.3:
 .---------------------------------.
 | Permissão      | Acesso         |
 |----------------|----------------|
 | Administration | Read and write |
 | Environments   | Read and write |
 `---------------------------------´
-7.4: *Generate token* (ou *Update*), e copie o valor.
+8.4: *Generate token* (ou *Update*), e copie o valor.
 ```
 
 9. Secrets e primeiro push:
@@ -191,13 +223,13 @@ make gh-secrets
 make gh-push
 ```
 
-10. **Acompanhe a esteira** em **Actions** → `cd` (develop = QA, main = PROD):
+10. **Acompanhe a esteira** em **Actions** -> `cd` (develop = QA, main = PROD):
 ```yml
-infra (Terraform: GitHub + Databricks) → databricks (snapshot + deploy + run, ~5 min) → serving (endpoint @champion) e streamlit, em paralelo
+infra (Terraform: GitHub + Databricks) -> databricks (snapshot + deploy + run, ~5 min) -> serving (endpoint @champion) e streamlit, em paralelo
 ```
-> Se não disparar: **Actions** → `cd` → *Run workflow* → escolha a branch.
+> Se não disparar: **Actions** -> `cd` -> *Run workflow* -> escolha a branch.
 
-11. **Streamlit Cloud (2 apps):** <https://share.streamlit.io> → *Create app* → *Deploy a public
+11. **Streamlit Cloud (2 apps):** <https://share.streamlit.io> -> *Create app* -> *Deploy a public
     app from GitHub*:
 ```bash
 ┌────────────────┬───────────────────────────────┬───────────────────────────────┐
@@ -213,7 +245,7 @@ infra (Terraform: GitHub + Databricks) → databricks (snapshot + deploy + run, 
 └────────────────┴───────────────────────────────┴───────────────────────────────┘
 ```
 
-12. **Secrets de cada app:** *Advanced settings* (ou **Manage app** → ⋮ → *Settings*) → *Secrets*.
+12. **Secrets de cada app:** *Advanced settings* (ou **Manage app** -> ⋮ -> *Settings*) -> *Secrets*.
     A linha `[databricks]` é obrigatória:
 ```bash
 # EX: http_path = "/sql/1.0/warehouses/a72a5e4a3480ab26" (SQL -> SQL WAREHOUSE)
@@ -225,7 +257,7 @@ access_token = "token"
 catalog = "workspace"
 schema = "news_recsys_<qa|prod>"
 ```
-> Depois: **Manage app** → ⋮ → *Reboot app*.
+> Depois: **Manage app** -> ⋮ -> *Reboot app*.
 
 13. Destruir todo o ambiente provisionado
 ```bash
