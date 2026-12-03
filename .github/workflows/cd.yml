@@ -45,6 +45,7 @@ jobs:
 
   serving:                               # depois do Job: o modelo e o @champion já existem
     needs: databricks
+    concurrency: serving                 # um endpoint troca de versão por vez (cota da Free Edition)
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'prod' || 'qa' }}
     steps:

@@ -38,7 +38,8 @@ flowchart LR
 
 | Termo | Em uma linha |
 |---|---|
-| Workspace | o "site" do Databricks da sua conta |
+| Workspace | ambiente Databricks na nuvem onde usuários trabalham, e executam demais coisas |
+| Schema | usado para agrupar e nomear dados de forma organizada hierarquicamente |
 | Unity Catalog | catálogo de dados e modelos: `workspace.news_recsys_dev.tabela` |
 | Volume | pasta de arquivos dentro do catálogo (`/Volumes/workspace/news_recsys_dev/raw/`) |
 | Delta | formato das tabelas (Parquet + histórico de versões) |
