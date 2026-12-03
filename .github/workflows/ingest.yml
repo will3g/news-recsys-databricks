@@ -25,8 +25,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.branch }}" }   # QA roda o código da develop; PROD, o da main
+      - uses: databricks/setup-cli@main
+      - run: make sitemap run TARGET=${{ matrix.target }}
+
+  # Endpoint segue o @champion, um ambiente por vez: a cota de concorrência provisionada da
+  # Free Edition vale para o workspace inteiro e não aguenta QA e PROD trocando de versão juntos
+  # (o segundo falha com "Quota Exceeded" → UPDATE_FAILED).
+  serving:
+    needs: ingest
+    if: ${{ !cancelled() }}  # roda mesmo se o ingest de um ambiente falhar: só segue o @champion atual
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - { target: qa, branch: develop }
+          - { target: prod, branch: main }
+    concurrency: serving     # mesma fila do serving do cd.yml
+    runs-on: ubuntu-latest
+    environment: ${{ matrix.target }}
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.branch }}" }
       - uses: hashicorp/setup-terraform@v3
         with: { terraform_wrapper: false }
       - uses: databricks/setup-cli@main
-      - run: make sitemap run TARGET=${{ matrix.target }}
-      - run: make tf-serving-plan tf-serving-apply TARGET=${{ matrix.target }}   # endpoint segue o @champion
+      - run: make tf-serving-plan tf-serving-apply TARGET=${{ matrix.target }}
