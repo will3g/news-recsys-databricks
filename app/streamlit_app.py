@@ -1,7 +1,7 @@
 """App Streamlit: mostra as recomendações que o Job do Databricks gravou na tabela gold.
 
 Lê o Lakehouse pelo SQL warehouse e chama o serving endpoint do modelo, com os secrets do
-Databricks (Streamlit Cloud ou app/.streamlit/secrets.toml; modelo em secrets.toml.example).
+Databricks (Streamlit Cloud ou app/.streamlit/secrets.toml; modelo em secrets.toml.example)
 """
 
 import time
